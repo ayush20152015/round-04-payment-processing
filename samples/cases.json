@@ -1,0 +1,256 @@
+[
+  {
+    "title": "Create a payment",
+    "explanation": "The fee is 2.5% of 10000 plus 300.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10000,
+          "currency": "INR"
+        },
+        "save": {
+          "id": "id"
+        },
+        "expect": {
+          "status": 201,
+          "body": {
+            "amount": 10000,
+            "fee": 550,
+            "net": 9450,
+            "status": "pending"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "The fee is never more than the amount",
+    "explanation": "2.5% of 100 plus 300 would be more than 100.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 100,
+          "currency": "INR"
+        },
+        "save": {
+          "id": "id"
+        },
+        "expect": {
+          "status": 201,
+          "body": {
+            "amount": 100,
+            "fee": 100,
+            "net": 0
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "Repeating a request",
+    "explanation": "The same key and body return the first payment again.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10000,
+          "currency": "INR"
+        },
+        "save": {
+          "first": "id"
+        },
+        "expect": {
+          "status": 201
+        }
+      },
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10000,
+          "currency": "INR"
+        },
+        "save": {
+          "second": "id"
+        },
+        "expect": {
+          "status": 201,
+          "headers": {
+            "idempotent-replayed": "true"
+          },
+          "body": {
+            "id": "{{first}}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "Processing twice at the same moment",
+    "explanation": "Only one of the two requests may charge the customer.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10000,
+          "currency": "INR"
+        },
+        "save": {
+          "id": "id"
+        },
+        "expect": {
+          "status": 201
+        }
+      },
+      {
+        "request": "POST /api/payments/{{id}}/process",
+        "repeat": 2,
+        "atOnce": true,
+        "expect": {
+          "statuses": [
+            200,
+            409
+          ]
+        }
+      },
+      {
+        "request": "GET /api/payments/{{id}}",
+        "expect": {
+          "status": 200,
+          "body": {
+            "status": "succeeded"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "A declined payment is final",
+    "explanation": "The simulated gateway declines amounts that end in 13.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10013,
+          "currency": "INR"
+        },
+        "save": {
+          "id": "id"
+        },
+        "expect": {
+          "status": 201
+        }
+      },
+      {
+        "request": "POST /api/payments/{{id}}/process",
+        "expect": {
+          "status": 200,
+          "body": {
+            "status": "failed",
+            "failureReason": "insufficient_funds"
+          }
+        }
+      },
+      {
+        "request": "POST /api/payments/{{id}}/process",
+        "expect": {
+          "status": 409,
+          "body": {
+            "error": {
+              "code": "INVALID_STATE"
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "title": "The balance covers all payments",
+    "explanation": "10000 − 550 + 20000 − 800 = 28650.",
+    "steps": [
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-1"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 10000,
+          "currency": "INR"
+        },
+        "save": {
+          "one": "id"
+        },
+        "expect": {
+          "status": 201
+        }
+      },
+      {
+        "request": "POST /api/payments",
+        "headers": {
+          "Idempotency-Key": "key-2"
+        },
+        "body": {
+          "merchantId": "shop_1",
+          "amount": 20000,
+          "currency": "INR"
+        },
+        "save": {
+          "two": "id"
+        },
+        "expect": {
+          "status": 201
+        }
+      },
+      {
+        "request": "POST /api/payments/{{one}}/process",
+        "expect": {
+          "status": 200
+        }
+      },
+      {
+        "request": "POST /api/payments/{{two}}/process",
+        "expect": {
+          "status": 200
+        }
+      },
+      {
+        "request": "GET /api/merchants/shop_1/balance",
+        "expect": {
+          "status": 200,
+          "body": {
+            "merchantId": "shop_1",
+            "balances": {
+              "INR": 28650
+            }
+          }
+        }
+      }
+    ]
+  }
+]
